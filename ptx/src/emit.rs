@@ -1153,7 +1153,7 @@ fn emit_instruction(
         ast::Instruction::Xor { arg, .. } => emit_inst_xor(ctx, arg)?,
         ast::Instruction::Rem { typ, arg } => emit_inst_rem(ctx, *typ, arg)?,
         ast::Instruction::Prmt { control, arg } => emit_inst_prmt(ctx, *control, arg)?,
-        ast::Instruction::PrmtSlow { .. } => return Err(TranslateError::unexpected_pattern()),
+        ast::Instruction::PrmtSlow { control, arg } => emit_inst_prmt_slow(ctx, *control, arg)?,
         ast::Instruction::Membar { level } => emit_inst_membar(ctx, *level),
         ast::Instruction::Shf(details, args) => emit_inst_shf(ctx, details, args)?,
         ast::Instruction::Trap => emit_int_trap(ctx)?,
@@ -1769,6 +1769,69 @@ fn emit_inst_rcp(
         ast::RcpSqrtKind::Rounding(_) => FastMathFlags::AllowReciprocal,
     };
     unsafe { LLVMZludaSetFastMathFlags(value, fast_math) };
+    Ok(())
+}
+
+// prmt.b32 d, a, b, c with a selector register (default mode). llama.cpp's
+// 4-bit table lookups (IQ4_NL, IQ4_XS, MXFP4, NVFP4) use __byte_perm with
+// runtime selectors, so this has to be fast: V_PERM_B32 does the byte select,
+// a few ALU ops add PTX's sign-replicate mode (selector bit 3).
+//   PTX:  bytes {b,a}: 0-3 from a, 4-7 from b; selector nibble i -> byte i
+//   AMD:  v_perm_b32(S0, S1, sel): bytes 0-3 from S1, 4-7 from S0;
+//         selector byte i -> byte i
+fn emit_inst_prmt_slow(
+    ctx: &mut EmitContext,
+    control: Id,
+    arg: &ast::Arg3<ExpandedArgParams>,
+) -> Result<(), TranslateError> {
+    let builder = ctx.builder.get();
+    let i32_t = get_llvm_type(ctx, &ast::Type::Scalar(ast::ScalarType::U32))?;
+    let c = |v: u64| unsafe { LLVMConstInt(i32_t, v, 0) };
+    let a = ctx.names.value(arg.src1)?;
+    let b = ctx.names.value(arg.src2)?;
+    let control = ctx.names.value(control)?;
+    unsafe {
+        // spread four nibbles of x into the low nibbles of four bytes
+        let spread = |x: LLVMValueRef| {
+            let mut out = LLVMBuildAnd(builder, x, c(0xF), LLVM_UNNAMED);
+            for i in 1..4u64 {
+                let part = LLVMBuildAnd(builder, x, c(0xF << (4 * i)), LLVM_UNNAMED);
+                let part = LLVMBuildShl(builder, part, c(4 * i), LLVM_UNNAMED);
+                out = LLVMBuildOr(builder, out, part, LLVM_UNNAMED);
+            }
+            out
+        };
+        let sel = spread(LLVMBuildAnd(builder, control, c(0x7777), LLVM_UNNAMED));
+        let mut perm_args = [i32_t, i32_t, i32_t];
+        let fn_type = LLVMFunctionType(i32_t, perm_args.as_mut_ptr(), 3, 0);
+        let name = b"llvm.amdgcn.perm\0";
+        let mut perm_fn = LLVMGetNamedFunction(ctx.module.get(), name.as_ptr() as _);
+        if perm_fn == ptr::null_mut() {
+            perm_fn = LLVMAddFunction(ctx.module.get(), name.as_ptr() as _, fn_type);
+        }
+        let mut args = [b, a, sel];
+        let picked = LLVMBuildCall2(
+            builder,
+            fn_type,
+            perm_fn,
+            args.as_mut_ptr(),
+            3,
+            LLVM_UNNAMED,
+        );
+        // sign-replicate mode: bytes whose selector nibble has bit 3 set
+        // become 0xFF or 0x00 from the msb of the selected byte
+        let sign_sel = LLVMBuildLShr(builder, control, c(3), LLVM_UNNAMED);
+        let sign_sel = spread(LLVMBuildAnd(builder, sign_sel, c(0x1111), LLVM_UNNAMED));
+        let sign_mask = LLVMBuildMul(builder, sign_sel, c(0xFF), LLVM_UNNAMED);
+        let msbs = LLVMBuildLShr(builder, picked, c(7), LLVM_UNNAMED);
+        let msbs = LLVMBuildAnd(builder, msbs, c(0x0101_0101), LLVM_UNNAMED);
+        let replicated = LLVMBuildMul(builder, msbs, c(0xFF), LLVM_UNNAMED);
+        let keep_mask = LLVMBuildXor(builder, sign_mask, c(0xFFFF_FFFF), LLVM_UNNAMED);
+        let kept = LLVMBuildAnd(builder, picked, keep_mask, LLVM_UNNAMED);
+        let signs = LLVMBuildAnd(builder, replicated, sign_mask, LLVM_UNNAMED);
+        ctx.names
+            .register_result(arg.dst, |dst_name| LLVMBuildOr(builder, kept, signs, dst_name));
+    }
     Ok(())
 }
 
