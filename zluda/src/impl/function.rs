@@ -3,7 +3,11 @@ use crate::{hip_call_cuda, r#impl::hipfix, r#impl::FromCuda};
 use cuda_types::*;
 use hip_common::CompilationMode;
 use hip_runtime_sys::*;
-use std::{ffi::c_void, ptr};
+use std::{
+    ffi::c_void,
+    ptr,
+    sync::atomic::{AtomicI32, Ordering},
+};
 
 const CU_LAUNCH_PARAM_BUFFER_POINTER: *mut c_void = 1 as *mut _;
 const CU_LAUNCH_PARAM_BUFFER_SIZE: *mut c_void = 2 as *mut _;
@@ -30,6 +34,10 @@ pub(crate) struct FunctionData {
     pub(crate) binary_version: u32,
     pub(crate) group_size: Option<(u32, u32)>,
     pub(crate) compilation_mode: CompilationMode,
+    // Value passed to cuFuncSetAttribute(CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES),
+    // -1 while it has not been set. HIP does not necessarily report it back after
+    // hipFuncSetAttribute, so remember it ourselves.
+    pub(crate) max_dynamic_shared_size_bytes: AtomicI32,
 }
 
 pub(crate) unsafe fn launch_kernel(
@@ -302,6 +310,15 @@ pub(crate) unsafe fn get_attribute(
             *pi = -1;
             return Ok(());
         }
+        CUfunction_attribute::CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES => {
+            let value = function
+                .max_dynamic_shared_size_bytes
+                .load(Ordering::Relaxed);
+            if value >= 0 {
+                *pi = value;
+                return Ok(());
+            }
+        }
         CUfunction_attribute::CU_FUNC_ATTRIBUTE_CLUSTER_SIZE_MUST_BE_SET
         | CUfunction_attribute::CU_FUNC_ATTRIBUTE_REQUIRED_CLUSTER_WIDTH
         | CUfunction_attribute::CU_FUNC_ATTRIBUTE_REQUIRED_CLUSTER_HEIGHT
@@ -335,15 +352,24 @@ pub(crate) unsafe fn set_attribute(
 ) -> Result<(), CUresult> {
     let function = LiveCheck::as_result(func)?;
     match attrib {
-        // Required by xgboost
+        // Required by xgboost and by any kernel that wants more than the 48 KiB
+        // default dynamic shared memory (llama.cpp's flash attention needs this).
         hipFunction_attribute::HIP_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES => {
-            let mut current_value = 0;
-            hip_call_cuda! { hipFuncGetAttribute(&mut current_value, hipFunction_attribute::HIP_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, function.base) };
-            if requested_value > current_value {
-                Err(CUresult::CUDA_ERROR_NOT_SUPPORTED)
-            } else {
-                Ok(())
+            if requested_value < 0 {
+                return Err(CUresult::CUDA_ERROR_INVALID_VALUE);
             }
+            let mut device = 0;
+            hip_call_cuda! { hipGetDevice(&mut device) };
+            let mut device_limit = 0;
+            hip_call_cuda! { hipDeviceGetAttribute(&mut device_limit, hipDeviceAttribute_t::hipDeviceAttributeMaxSharedMemoryPerBlock, device) };
+            if requested_value > device_limit {
+                return Err(CUresult::CUDA_ERROR_INVALID_VALUE);
+            }
+            hip_call_cuda! { hipFuncSetAttribute(function.base as *const c_void, hipFuncAttribute::hipFuncAttributeMaxDynamicSharedMemorySize, requested_value) };
+            function
+                .max_dynamic_shared_size_bytes
+                .store(requested_value, Ordering::Relaxed);
+            Ok(())
         }
         // Can't set attributes in HIP
         _ => Err(CUresult::CUDA_ERROR_NOT_SUPPORTED),

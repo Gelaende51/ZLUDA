@@ -456,6 +456,7 @@ pub(crate) unsafe fn get_function(
                     ptx_version: module.sm_version,
                     group_size: module.hipfix_max_group_sizes.get(&name).copied(),
                     compilation_mode: module.compilation_mode,
+                    max_dynamic_shared_size_bytes: std::sync::atomic::AtomicI32::new(-1),
                 })));
             function as *const function::Function as *mut _
         }
