@@ -4926,6 +4926,9 @@ enum PtxSpecialRegister {
     LanemaskGe,
     Laneid,
     Clock64,
+    Globaltimer,
+    GlobaltimerLo,
+    GlobaltimerHi,
 }
 
 impl PtxSpecialRegister {
@@ -4941,6 +4944,9 @@ impl PtxSpecialRegister {
             "%lanemask_ge" => Some(Self::LanemaskGe),
             "%laneid" => Some(Self::Laneid),
             "%clock64" => Some(Self::Clock64),
+            "%globaltimer" => Some(Self::Globaltimer),
+            "%globaltimer_lo" => Some(Self::GlobaltimerLo),
+            "%globaltimer_hi" => Some(Self::GlobaltimerHi),
             _ => None,
         }
     }
@@ -4965,8 +4971,10 @@ impl PtxSpecialRegister {
             | PtxSpecialRegister::LanemaskLt
             | PtxSpecialRegister::LanemaskLe
             | PtxSpecialRegister::LanemaskGe
-            | PtxSpecialRegister::Laneid => ast::ScalarType::U32,
-            PtxSpecialRegister::Clock64 => ast::ScalarType::U64,
+            | PtxSpecialRegister::Laneid
+            | PtxSpecialRegister::GlobaltimerLo
+            | PtxSpecialRegister::GlobaltimerHi => ast::ScalarType::U32,
+            PtxSpecialRegister::Clock64 | PtxSpecialRegister::Globaltimer => ast::ScalarType::U64,
         }
     }
 
@@ -4978,6 +4986,9 @@ impl PtxSpecialRegister {
             | PtxSpecialRegister::Nctaid => Some(ast::ScalarType::U8),
             PtxSpecialRegister::Clock
             | PtxSpecialRegister::Clock64
+            | PtxSpecialRegister::Globaltimer
+            | PtxSpecialRegister::GlobaltimerLo
+            | PtxSpecialRegister::GlobaltimerHi
             | PtxSpecialRegister::LanemaskLt
             | PtxSpecialRegister::LanemaskLe
             | PtxSpecialRegister::LanemaskGe
@@ -4993,6 +5004,9 @@ impl PtxSpecialRegister {
             PtxSpecialRegister::Nctaid => "sreg_nctaid",
             PtxSpecialRegister::Clock => "sreg_clock",
             PtxSpecialRegister::Clock64 => "sreg_clock64",
+            PtxSpecialRegister::Globaltimer => "sreg_globaltimer",
+            PtxSpecialRegister::GlobaltimerLo => "sreg_globaltimer_lo",
+            PtxSpecialRegister::GlobaltimerHi => "sreg_globaltimer_hi",
             PtxSpecialRegister::LanemaskLt => "sreg_lanemask_lt",
             PtxSpecialRegister::LanemaskLe => "sreg_lanemask_le",
             PtxSpecialRegister::LanemaskGe => "sreg_lanemask_ge",

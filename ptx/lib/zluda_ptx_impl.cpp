@@ -1708,6 +1708,20 @@ extern "C"
     {
         return __ockl_cyclectr_u64();
     }
+    // %globaltimer is a nanosecond wall clock. s_memrealtime ticks at 100 MHz on gfx9/gfx10
+    // (hipDeviceAttributeWallClockRate), so one tick is 10 ns.
+    __attribute__((always_inline)) uint64_t FUNC(sreg_globaltimer)()
+    {
+        return __builtin_amdgcn_s_memrealtime() * 10;
+    }
+    __attribute__((always_inline)) uint32_t FUNC(sreg_globaltimer_lo)()
+    {
+        return (uint32_t)(__builtin_amdgcn_s_memrealtime() * 10);
+    }
+    __attribute__((always_inline)) uint32_t FUNC(sreg_globaltimer_hi)()
+    {
+        return (uint32_t)((__builtin_amdgcn_s_memrealtime() * 10) >> 32);
+    }
 
     void FUNC(barrier_sync)(uint32_t)
     {
