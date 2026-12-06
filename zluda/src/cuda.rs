@@ -161,6 +161,8 @@ cuda_function_declarations!(
         cuLaunchHostFunc,
         cuLaunchKernel,
         cuLaunchKernel_ptsz,
+        cuLaunchCooperativeKernel,
+        cuLaunchCooperativeKernel_ptsz,
         cuMemHostGetDevicePointer_v2,
         cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags,
         cuSurfObjectCreate,
@@ -1249,6 +1251,60 @@ mod definitions {
             hStream,
             kernelParams,
             extra,
+            true,
+        )
+    }
+
+    pub(crate) unsafe fn cuLaunchCooperativeKernel(
+        f: *mut function::Function,
+        gridDimX: ::std::os::raw::c_uint,
+        gridDimY: ::std::os::raw::c_uint,
+        gridDimZ: ::std::os::raw::c_uint,
+        blockDimX: ::std::os::raw::c_uint,
+        blockDimY: ::std::os::raw::c_uint,
+        blockDimZ: ::std::os::raw::c_uint,
+        sharedMemBytes: ::std::os::raw::c_uint,
+        hStream: *mut stream::Stream,
+        kernelParams: *mut *mut ::std::os::raw::c_void,
+    ) -> Result<(), CUresult> {
+        function::launch_cooperative_kernel(
+            f,
+            gridDimX,
+            gridDimY,
+            gridDimZ,
+            blockDimX,
+            blockDimY,
+            blockDimZ,
+            sharedMemBytes,
+            hStream,
+            kernelParams,
+            false,
+        )
+    }
+
+    pub(crate) unsafe fn cuLaunchCooperativeKernel_ptsz(
+        f: *mut function::Function,
+        gridDimX: ::std::os::raw::c_uint,
+        gridDimY: ::std::os::raw::c_uint,
+        gridDimZ: ::std::os::raw::c_uint,
+        blockDimX: ::std::os::raw::c_uint,
+        blockDimY: ::std::os::raw::c_uint,
+        blockDimZ: ::std::os::raw::c_uint,
+        sharedMemBytes: ::std::os::raw::c_uint,
+        hStream: *mut stream::Stream,
+        kernelParams: *mut *mut ::std::os::raw::c_void,
+    ) -> Result<(), CUresult> {
+        function::launch_cooperative_kernel(
+            f,
+            gridDimX,
+            gridDimY,
+            gridDimZ,
+            blockDimX,
+            blockDimY,
+            blockDimZ,
+            sharedMemBytes,
+            hStream,
+            kernelParams,
             true,
         )
     }

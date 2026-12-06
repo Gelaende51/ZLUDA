@@ -39,12 +39,74 @@ pub(crate) unsafe fn launch_kernel(
     grid_dim_z: ::std::os::raw::c_uint,
     block_dim_x: ::std::os::raw::c_uint,
     block_dim_y: ::std::os::raw::c_uint,
+    block_dim_z: ::std::os::raw::c_uint,
+    shared_mem_bytes: ::std::os::raw::c_uint,
+    stream: *mut stream::Stream,
+    kernel_params: *mut *mut ::std::os::raw::c_void,
+    extra: *mut *mut ::std::os::raw::c_void,
+    default_stream_per_thread: bool,
+) -> Result<(), CUresult> {
+    launch_kernel_inner(
+        f,
+        grid_dim_x,
+        grid_dim_y,
+        grid_dim_z,
+        block_dim_x,
+        block_dim_y,
+        block_dim_z,
+        shared_mem_bytes,
+        stream,
+        kernel_params,
+        extra,
+        default_stream_per_thread,
+        false,
+    )
+}
+
+pub(crate) unsafe fn launch_cooperative_kernel(
+    f: *mut Function,
+    grid_dim_x: ::std::os::raw::c_uint,
+    grid_dim_y: ::std::os::raw::c_uint,
+    grid_dim_z: ::std::os::raw::c_uint,
+    block_dim_x: ::std::os::raw::c_uint,
+    block_dim_y: ::std::os::raw::c_uint,
+    block_dim_z: ::std::os::raw::c_uint,
+    shared_mem_bytes: ::std::os::raw::c_uint,
+    stream: *mut stream::Stream,
+    kernel_params: *mut *mut ::std::os::raw::c_void,
+    default_stream_per_thread: bool,
+) -> Result<(), CUresult> {
+    launch_kernel_inner(
+        f,
+        grid_dim_x,
+        grid_dim_y,
+        grid_dim_z,
+        block_dim_x,
+        block_dim_y,
+        block_dim_z,
+        shared_mem_bytes,
+        stream,
+        kernel_params,
+        ptr::null_mut(),
+        default_stream_per_thread,
+        true,
+    )
+}
+
+unsafe fn launch_kernel_inner(
+    f: *mut Function,
+    grid_dim_x: ::std::os::raw::c_uint,
+    grid_dim_y: ::std::os::raw::c_uint,
+    grid_dim_z: ::std::os::raw::c_uint,
+    block_dim_x: ::std::os::raw::c_uint,
+    block_dim_y: ::std::os::raw::c_uint,
     mut block_dim_z: ::std::os::raw::c_uint,
     shared_mem_bytes: ::std::os::raw::c_uint,
     stream: *mut stream::Stream,
     kernel_params: *mut *mut ::std::os::raw::c_void,
     extra: *mut *mut ::std::os::raw::c_void,
     default_stream_per_thread: bool,
+    cooperative: bool,
 ) -> Result<(), CUresult> {
     let hip_stream = hipfix::as_hip_stream_per_thread(stream, default_stream_per_thread)?;
     let function = LiveCheck::as_result(f)?;
@@ -52,7 +114,23 @@ pub(crate) unsafe fn launch_kernel(
     if function.compilation_mode == CompilationMode::Wave32OnWave64 {
         block_dim_z *= 2;
     }
-    if extra != ptr::null_mut() {
+    if cooperative {
+        if extra != ptr::null_mut() {
+            return Err(CUresult::CUDA_ERROR_INVALID_VALUE);
+        }
+        hip_call_cuda!(hipModuleLaunchCooperativeKernel(
+            function.base,
+            grid_dim_x,
+            grid_dim_y,
+            grid_dim_z,
+            block_dim_x,
+            block_dim_y,
+            block_dim_z,
+            shared_mem_bytes,
+            hip_stream,
+            kernel_params,
+        ));
+    } else if extra != ptr::null_mut() {
         if kernel_params != ptr::null_mut() {
             return Err(CUresult::CUDA_ERROR_INVALID_VALUE);
         }
