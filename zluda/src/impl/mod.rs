@@ -204,6 +204,7 @@ impl FromCuda<CUfunction_attribute> for CUfunction_attribute {}
 impl FromCuda<CUDA_MEMCPY2D> for CUDA_MEMCPY2D {}
 impl FromCuda<CUDA_MEMCPY3D> for CUDA_MEMCPY3D {}
 impl FromCuda<CUDA_ARRAY3D_DESCRIPTOR> for CUDA_ARRAY3D_DESCRIPTOR {}
+impl FromCuda<CUlaunchConfig> for CUlaunchConfig {}
 impl FromCuda<c_void> for c_void {}
 impl FromCuda<CUarray> for CUarray {}
 impl FromCuda<CUhostFn> for CUhostFn {}

@@ -163,6 +163,8 @@ cuda_function_declarations!(
         cuLaunchKernel_ptsz,
         cuLaunchCooperativeKernel,
         cuLaunchCooperativeKernel_ptsz,
+        cuLaunchKernelEx,
+        cuLaunchKernelEx_ptsz,
         cuMemHostGetDevicePointer_v2,
         cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags,
         cuSurfObjectCreate,
@@ -1307,6 +1309,24 @@ mod definitions {
             kernelParams,
             true,
         )
+    }
+
+    pub(crate) unsafe fn cuLaunchKernelEx(
+        config: *const CUlaunchConfig,
+        f: *mut function::Function,
+        kernelParams: *mut *mut ::std::os::raw::c_void,
+        extra: *mut *mut ::std::os::raw::c_void,
+    ) -> Result<(), CUresult> {
+        function::launch_kernel_ex(config, f, kernelParams, extra, false)
+    }
+
+    pub(crate) unsafe fn cuLaunchKernelEx_ptsz(
+        config: *const CUlaunchConfig,
+        f: *mut function::Function,
+        kernelParams: *mut *mut ::std::os::raw::c_void,
+        extra: *mut *mut ::std::os::raw::c_void,
+    ) -> Result<(), CUresult> {
+        function::launch_kernel_ex(config, f, kernelParams, extra, true)
     }
 
     pub(crate) unsafe fn cuMemHostGetDevicePointer_v2(

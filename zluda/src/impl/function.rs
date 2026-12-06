@@ -1,5 +1,5 @@
 use super::{stream, LiveCheck, ZludaObject};
-use crate::{hip_call_cuda, r#impl::hipfix};
+use crate::{hip_call_cuda, r#impl::hipfix, r#impl::FromCuda};
 use cuda_types::*;
 use hip_common::CompilationMode;
 use hip_runtime_sys::*;
@@ -90,6 +90,65 @@ pub(crate) unsafe fn launch_cooperative_kernel(
         ptr::null_mut(),
         default_stream_per_thread,
         true,
+    )
+}
+
+pub(crate) unsafe fn launch_kernel_ex(
+    config: *const CUlaunchConfig,
+    f: *mut Function,
+    kernel_params: *mut *mut ::std::os::raw::c_void,
+    extra: *mut *mut ::std::os::raw::c_void,
+    default_stream_per_thread: bool,
+) -> Result<(), CUresult> {
+    if config == ptr::null() {
+        return Err(CUresult::CUDA_ERROR_INVALID_VALUE);
+    }
+    let config = &*config;
+    if extra != ptr::null_mut() {
+        return Err(CUresult::CUDA_ERROR_INVALID_VALUE);
+    }
+    if config.numAttrs != 0 && config.attrs == ptr::null_mut() {
+        return Err(CUresult::CUDA_ERROR_INVALID_VALUE);
+    }
+    let mut cooperative = false;
+    for i in 0..config.numAttrs as usize {
+        let attribute = &*config.attrs.add(i);
+        match attribute.id {
+            CUlaunchAttributeID::CU_LAUNCH_ATTRIBUTE_COOPERATIVE => {
+                cooperative = attribute.value.cooperative != 0;
+            }
+            // AMD has no programmatic dependent launch. Plain stream ordering is
+            // stricter than the relaxed ordering these attributes allow, so it is a
+            // valid implementation of both.
+            CUlaunchAttributeID::CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION
+            | CUlaunchAttributeID::CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_EVENT => {}
+            // Pure scheduling/performance hints
+            CUlaunchAttributeID::CU_LAUNCH_ATTRIBUTE_IGNORE
+            | CUlaunchAttributeID::CU_LAUNCH_ATTRIBUTE_ACCESS_POLICY_WINDOW
+            | CUlaunchAttributeID::CU_LAUNCH_ATTRIBUTE_SYNCHRONIZATION_POLICY
+            | CUlaunchAttributeID::CU_LAUNCH_ATTRIBUTE_PRIORITY
+            | CUlaunchAttributeID::CU_LAUNCH_ATTRIBUTE_MEM_SYNC_DOMAIN_MAP
+            | CUlaunchAttributeID::CU_LAUNCH_ATTRIBUTE_MEM_SYNC_DOMAIN => {}
+            // Clusters, launch completion events and device-updatable nodes change
+            // semantics we cannot provide.
+            _ => return Err(CUresult::CUDA_ERROR_NOT_SUPPORTED),
+        }
+    }
+    let hip_stream: *mut stream::Stream = FromCuda::from_cuda(config.hStream);
+    launch_kernel_inner(
+        f,
+        config.gridDimX,
+        config.gridDimY,
+        config.gridDimZ,
+        config.blockDimX,
+        config.blockDimY,
+        config.blockDimZ,
+        config.sharedMemBytes,
+        hip_stream,
+        kernel_params,
+        ptr::null_mut(),
+        default_stream_per_thread,
+        cooperative,
     )
 }
 
