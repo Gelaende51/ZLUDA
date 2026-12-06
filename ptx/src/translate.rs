@@ -4188,28 +4188,46 @@ impl<'a, 'input> SpecialRegisterResolver<'a, 'input> {
             if desc.is_dst {
                 return Err(TranslateError::mismatched_type());
             }
-            let input_arguments = match (vector_index, sreg.get_function_input_type()) {
-                (Some(idx), Some(inp_type)) => {
-                    if inp_type != ast::ScalarType::U8 {
-                        return Err(TranslateError::unreachable());
-                    }
+            let input_arguments = match sreg {
+                PtxSpecialRegister::Envreg(index) => {
                     let constant = self.id_defs.register_intermediate(Some((
-                        ast::Type::Scalar(inp_type),
+                        ast::Type::Scalar(ast::ScalarType::U32),
                         ast::StateSpace::Reg,
                     )));
                     self.result.push(Statement::Constant(ConstantDefinition {
                         dst: constant,
-                        typ: inp_type,
-                        value: ast::ImmediateValue::U64(idx as u64),
+                        typ: ast::ScalarType::U32,
+                        value: ast::ImmediateValue::U64(index as u64),
                     }));
                     vec![(
                         TypedOperand::Reg(constant),
-                        ast::Type::Scalar(inp_type),
+                        ast::Type::Scalar(ast::ScalarType::U32),
                         ast::StateSpace::Reg,
                     )]
                 }
-                (None, None) => Vec::new(),
-                _ => return Err(TranslateError::mismatched_type()),
+                _ => match (vector_index, sreg.get_function_input_type()) {
+                    (Some(idx), Some(inp_type)) => {
+                        if inp_type != ast::ScalarType::U8 {
+                            return Err(TranslateError::unreachable());
+                        }
+                        let constant = self.id_defs.register_intermediate(Some((
+                            ast::Type::Scalar(inp_type),
+                            ast::StateSpace::Reg,
+                        )));
+                        self.result.push(Statement::Constant(ConstantDefinition {
+                            dst: constant,
+                            typ: inp_type,
+                            value: ast::ImmediateValue::U64(idx as u64),
+                        }));
+                        vec![(
+                            TypedOperand::Reg(constant),
+                            ast::Type::Scalar(inp_type),
+                            ast::StateSpace::Reg,
+                        )]
+                    }
+                    (None, None) => Vec::new(),
+                    _ => return Err(TranslateError::mismatched_type()),
+                },
             };
             let ocl_fn_name = [ZLUDA_PTX_PREFIX, sreg.get_unprefixed_function_name()].concat();
             let return_type = sreg.get_function_return_type();
@@ -4929,6 +4947,10 @@ enum PtxSpecialRegister {
     Globaltimer,
     GlobaltimerLo,
     GlobaltimerHi,
+    // Driver-defined environment registers (%envreg0..%envreg31). The
+    // cooperative groups header reads the grid-sync workspace pointer as
+    // (envreg1 << 32) | envreg2 (see driver_abi.h load_env_reg64<1, 2>).
+    Envreg(u8),
 }
 
 impl PtxSpecialRegister {
@@ -4947,7 +4969,10 @@ impl PtxSpecialRegister {
             "%globaltimer" => Some(Self::Globaltimer),
             "%globaltimer_lo" => Some(Self::GlobaltimerLo),
             "%globaltimer_hi" => Some(Self::GlobaltimerHi),
-            _ => None,
+            _ => {
+                let index: u8 = s.strip_prefix("%envreg")?.parse().ok()?;
+                (index < 32).then_some(Self::Envreg(index))
+            }
         }
     }
 
@@ -4973,7 +4998,8 @@ impl PtxSpecialRegister {
             | PtxSpecialRegister::LanemaskGe
             | PtxSpecialRegister::Laneid
             | PtxSpecialRegister::GlobaltimerLo
-            | PtxSpecialRegister::GlobaltimerHi => ast::ScalarType::U32,
+            | PtxSpecialRegister::GlobaltimerHi
+            | PtxSpecialRegister::Envreg(_) => ast::ScalarType::U32,
             PtxSpecialRegister::Clock64 | PtxSpecialRegister::Globaltimer => ast::ScalarType::U64,
         }
     }
@@ -4989,6 +5015,7 @@ impl PtxSpecialRegister {
             | PtxSpecialRegister::Globaltimer
             | PtxSpecialRegister::GlobaltimerLo
             | PtxSpecialRegister::GlobaltimerHi
+            | PtxSpecialRegister::Envreg(_)
             | PtxSpecialRegister::LanemaskLt
             | PtxSpecialRegister::LanemaskLe
             | PtxSpecialRegister::LanemaskGe
@@ -5007,6 +5034,7 @@ impl PtxSpecialRegister {
             PtxSpecialRegister::Globaltimer => "sreg_globaltimer",
             PtxSpecialRegister::GlobaltimerLo => "sreg_globaltimer_lo",
             PtxSpecialRegister::GlobaltimerHi => "sreg_globaltimer_hi",
+            PtxSpecialRegister::Envreg(_) => "sreg_envreg",
             PtxSpecialRegister::LanemaskLt => "sreg_lanemask_lt",
             PtxSpecialRegister::LanemaskLe => "sreg_lanemask_le",
             PtxSpecialRegister::LanemaskGe => "sreg_lanemask_ge",

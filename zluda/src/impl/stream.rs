@@ -29,6 +29,7 @@ impl ZludaObject for StreamData {
             }
         }
         hip_call_cuda!(hipStreamDestroy(self.base));
+        unsafe { super::function::free_stream_grid_workspace(self.base) };
         Ok(())
     }
 }

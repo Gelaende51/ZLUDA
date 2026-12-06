@@ -67,6 +67,13 @@ enum class CompilationMode : uint8_t
 #define FUNC(NAME) __attribute__((device)) __attribute__((retain)) __zluda_ptx_impl__##NAME
 #define STRUCT(NAME) struct __zluda_ptx_impl__##NAME
 #define FUNC_CALL(NAME) __zluda_ptx_impl__##NAME
+// Cooperative groups reads the driver-provided grid-sync workspace pointer from
+// %envreg1 (high 32 bits) and %envreg2 (low 32 bits). The host writes the
+// device address of a zero-initialised per-stream workspace into this global
+// right before a cooperative launch. It is marked externally_initialized in
+// the bitcode so the load cannot be folded to the initial zero.
+extern "C" __device__ __attribute__((used)) uint64_t __zluda_ptx_impl__grid_workspace = 0;
+
 
 // The depths of madness of conversions with rounding modes:
 // * AMD GPUs do not have HW support for conversions with rounding modes
@@ -1721,6 +1728,18 @@ extern "C"
     __attribute__((always_inline)) uint32_t FUNC(sreg_globaltimer_hi)()
     {
         return (uint32_t)((__builtin_amdgcn_s_memrealtime() * 10) >> 32);
+    }
+    // Driver-defined environment registers. NVIDIA fills %envreg1 (high) and
+    // %envreg2 (low) with the halves of the cooperative grid-sync workspace
+    // pointer; all other %envregN are unused here and read as zero.
+    __attribute__((always_inline)) uint32_t FUNC(sreg_envreg)(uint32_t index)
+    {
+        uint64_t workspace = __zluda_ptx_impl__grid_workspace;
+        if (index == 1)
+            return (uint32_t)(workspace >> 32);
+        if (index == 2)
+            return (uint32_t)workspace;
+        return 0;
     }
 
     void FUNC(barrier_sync)(uint32_t)

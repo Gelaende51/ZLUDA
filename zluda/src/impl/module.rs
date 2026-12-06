@@ -207,13 +207,6 @@ fn extract_ptx(files: zluda_dark_api::FatbinModuleFiles) -> Vec<(Cow<'static, st
                         unsafe { file.get_or_decompress() }
                             .ok()
                             .map(|f| {
-                                // TODO: implement support for envreg
-                                // %envreg is currently used by global grid sync in PETSc on never CUDA architectures:
-                                //  auto g = cooperative_groups::this_grid();
-                                //  g.sync();
-                                if memchr::memmem::find(&*f, b"%envreg").is_some() {
-                                    return None;
-                                }
                                 let text = match f {
                                     Cow::Borrowed(slice) => {
                                         Cow::Borrowed(std::str::from_utf8(slice).ok()?)
@@ -452,6 +445,8 @@ pub(crate) unsafe fn get_function(
             let function: &function::Function =
                 &*entry.insert(Box::new(LiveCheck::new(FunctionData {
                     base: hip_func,
+                    module: module.base,
+                    grid_workspace_global: std::sync::Mutex::new(None),
                     binary_version: module.device_version,
                     ptx_version: module.sm_version,
                     group_size: module.hipfix_max_group_sizes.get(&name).copied(),

@@ -1,0 +1,4 @@
+coop_test
+probe_managed
+probe_smem
+gpucore.*
